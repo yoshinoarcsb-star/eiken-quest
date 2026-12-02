@@ -1,4 +1,4 @@
-// features.js ver.01.00 : 英単語クエスト【英検版】 追加機能
+// features.js ver.01.01 : 英単語クエスト【英検版】 追加機能（01.02: メッセージ✉・バグ報告を追加／01.01: 発音の読み上げ(TTS)）
 //   下タブ（ホーム／学習／ガチャ／ミッション／メニュー）・新ホーム（あいさつ／今日の目標／7日カレンダー／続きから／苦手復習）
 //   ログインボーナス（週7日）・デイリーミッション（毎日3つ＋全達成ボーナス）・ガチャ天井(30回でSSR以上)と10連SR以上確定
 //   装備画面（スロット表示／前回と同じ装備）・PWA（ホーム画面に追加／オフライン起動／更新通知）
@@ -9,7 +9,7 @@
 //   ・サーバー(eiken-service)に保存される進捗は state.ext（このファイルが使う追加データ）に入る
 (function () {
 "use strict";
-const APP_VERSION = "01.00";   // ★ 公開のたびに、ここだけを変更する
+const APP_VERSION = "01.02";   // ★ 公開のたびに、ここだけを変更する
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const jst = ms => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);   // 日本時間の日付 YYYY-MM-DD
@@ -445,6 +445,178 @@ function renderMenu() {
 }
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; renderMenu(); });
 window.fxInstall = function () { if (!installEvt) return; installEvt.prompt(); installEvt = null; renderMenu(); };
+
+/* ================= 発音の読み上げ（TTS・端末の音声機能を使用／サーバー不要） =================
+   ・問題が英語のとき：🔊ボタンで読み上げ。日本語→英語やスペル入力のときは、答え合わせ画面で読み上げ（答えのヒントにならないように）
+   ・メニューに「自動で読み上げる」スイッチ（この端末に保存） */
+const TTS_KEY = "eq_tts_auto";
+const tts = { ok: ("speechSynthesis" in window) && typeof SpeechSynthesisUtterance !== "undefined", voice: null, seq: 0, auto: false };
+try { tts.auto = localStorage.getItem(TTS_KEY) === "1"; } catch (e) {}
+function ttsVoice() {
+  if (!tts.ok) return;
+  const en = speechSynthesis.getVoices().filter(v => /^en[-_]/i.test(v.lang));
+  const sc = v => (/^en[-_]US$/i.test(v.lang) ? 4 : 0) + (/google/i.test(v.name) ? 3 : 0) + (/samantha|natural|enhanced|premium/i.test(v.name) ? 1 : 0);
+  tts.voice = en.sort((a, b) => sc(b) - sc(a))[0] || null;
+}
+if (tts.ok) { ttsVoice(); if (speechSynthesis.addEventListener) speechSynthesis.addEventListener("voiceschanged", ttsVoice); }
+function ttsStop() { tts.seq++; if (tts.ok) { try { speechSynthesis.cancel(); } catch (e) {} } document.querySelectorAll(".fx-spk.on").forEach(b => b.classList.remove("on")); }
+function ttsSpeak(text, btn) {
+  if (!tts.ok || !text) return;
+  ttsStop();
+  const my = ++tts.seq, u = new SpeechSynthesisUtterance(text);
+  u.lang = "en-US"; u.rate = .85; if (tts.voice) u.voice = tts.voice;
+  const done = () => { if (tts.seq === my && btn) btn.classList.remove("on"); };
+  u.onend = done; u.onerror = done;
+  if (btn) btn.classList.add("on");
+  try { speechSynthesis.speak(u); } catch (e) { done(); }
+}
+function ttsAuto(on) {
+  tts.auto = !!on; try { localStorage.setItem(TTS_KEY, on ? "1" : "0"); } catch (e) {}
+  if (on && tts.ok) { try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } catch (e) {} }   // iPhoneは操作中に一度発話しておくと自動再生できる
+}
+function spkBtn(id, text) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "fx-spk"; b.id = id; b.textContent = "🔊"; b.setAttribute("aria-label", "発音を聞く");
+  b.onclick = e => { e.stopPropagation(); ttsSpeak(text, b); };
+  return b;
+}
+(function () {
+  const st = document.createElement("style");
+  st.textContent = ".fx-spk{border:1px solid var(--line,#3a3f55);background:rgba(255,255,255,.08);color:inherit;border-radius:999px;width:40px;height:40px;font-size:18px;cursor:pointer;margin:6px 0 0}.fx-spk.on{background:var(--gold,#f5c542);color:#241705}.fx-tts-row{display:flex;align-items:center;justify-content:space-between;gap:10px}.fx-tts-row input{width:22px;height:22px}";
+  document.head.appendChild(st);
+})();
+const _rq = App.renderQuestion;
+App.renderQuestion = function () {
+  ttsStop();
+  const r = _rq.apply(this, arguments);
+  try {
+    const s = this.session, q = $("qWord"); if (!s || !q || !tts.ok) return r;
+    const old = $("fx-spk"); if (old) old.remove();
+    if (s.mode.dirEN) {          // 問題文が英語のときだけ表示
+      const w = this.currentWord(); q.insertAdjacentElement("afterend", spkBtn("fx-spk", w.en));
+      if (tts.auto) setTimeout(() => ttsSpeak(w.en, $("fx-spk")), 200);
+    }
+  } catch (e) {}
+  return r;
+};
+const _sf = App.showFeedback;
+App.showFeedback = function (ok, score, word) {
+  const r = _sf.apply(this, arguments);
+  try {
+    if (!tts.ok || !word) return r;
+    const d = document.querySelector("#feedbackOverlay .fb-detail .w");
+    if (d && !$("fx-spk2")) d.insertAdjacentElement("afterend", spkBtn("fx-spk2", word.en));
+    if (tts.auto && this.session && !this.session.mode.dirEN) setTimeout(() => ttsSpeak(word.en, $("fx-spk2")), 150);   // 日本語→英語・スペル入力は答え合わせで読む
+  } catch (e) {}
+  return r;
+};
+const _go2 = App.go;
+App.go = function (screen) {
+  if (screen !== "quiz") ttsStop();
+  const r = _go2.apply(this, arguments);
+  if (screen === "menu" && tts.ok && !$("fx-tts-panel")) {
+    const m = $("screen-menu"), anchor = $("fx-install");
+    if (m && anchor) {
+      const p = document.createElement("div"); p.className = "panel"; p.id = "fx-tts-panel"; p.style.marginBottom = "10px";
+      p.innerHTML = '<label class="fx-tts-row"><span><b style="font-size:.85rem">🔊 自動で発音を読み上げる</b><span class="fx-menutip" style="display:block">英単語を自動で音声再生します（端末の音声機能を使用）</span></span><input type="checkbox" id="fx-tts-auto"></label>';
+      anchor.insertAdjacentElement("beforebegin", p);
+      const cb = $("fx-tts-auto"); cb.checked = tts.auto; cb.onchange = () => ttsAuto(cb.checked);
+    }
+  }
+  return r;
+};
+
+/* ================= メッセージ（講師→生徒）・バグ報告 =================
+   サーバーに messageList / messageRead / bugReport が入るまでは、✉もバグ報告も表示されない（messageList が成功したときだけ表示） */
+const MSG = { list: null, at: 0, open: null, on: false };
+const tok = () => (Sync.auth && Sync.auth.token) || "";
+(function () {
+  const st = document.createElement("style");
+  st.textContent = "#hm-mail{position:relative;background:var(--bg-panel-3);border:1px solid var(--line);border-radius:14px;padding:3px 9px;font-size:1rem;color:inherit;cursor:pointer}#hm-mail .dot{position:absolute;top:-6px;right:-5px;background:var(--red);color:#fff;font-size:.62rem;border-radius:9px;min-width:16px;padding:0 4px;line-height:16px;text-align:center}.fx-modal{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px}.fx-sheet{background:var(--bg-panel);border:1px solid var(--line);border-radius:14px;padding:16px;width:100%;max-width:440px;max-height:80vh;overflow:auto}.fx-msg{background:var(--bg-panel-2);border-radius:10px;padding:10px;margin:8px 0;cursor:pointer}.fx-msg.unread{border-left:4px solid var(--gold)}.fx-prev{font-size:.75rem;color:var(--text-dim);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fx-body{font-size:.88rem;margin-top:8px;line-height:1.6;word-break:break-word}.fx-tag{font-size:.62rem;border-radius:6px;padding:1px 5px;color:#fff;background:var(--red);margin-right:4px}.fx-field{width:100%;box-sizing:border-box;background:var(--bg-deep);color:var(--text-main);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:.88rem;margin:6px 0;font-family:inherit}";
+  document.head.appendChild(st);
+})();
+function fxModal(id, html) {
+  let m = $(id);
+  if (!m) { m = document.createElement("div"); m.id = id; m.className = "fx-modal"; m.onclick = e => { if (e.target === m) m.remove(); }; document.body.appendChild(m); }
+  m.innerHTML = '<div class="fx-sheet">' + html + '<button class="btn small" style="margin:8px 0 0" onclick="document.getElementById(\'' + id + '\').remove()">閉じる</button></div>';
+}
+const linkify = t => esc(t).replace(/\n/g, "<br>").replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" style="color:#8ec5ff;word-break:break-all">$1</a>');
+function msgDot() {
+  const n = MSG.list ? MSG.list.filter(g => !g.read).length : 0, d = $("hm-maildot");
+  if (d) { d.textContent = n > 9 ? "9+" : n; d.style.display = n ? "" : "none"; }
+}
+function msgShowUi() {       // サーバーが対応しているときだけ、✉とバグ報告ボタンを出す
+  if (!MSG.on) return;
+  const top = $("hm-top");
+  if (top && !$("hm-mail")) { const b = document.createElement("button"); b.type = "button"; b.id = "hm-mail"; b.setAttribute("aria-label", "メッセージ"); b.innerHTML = '✉️<span class="dot" id="hm-maildot" style="display:none"></span>'; b.onclick = () => fxMsgOpen(); top.appendChild(b); }
+  const m = $("screen-menu"), out = m && m.querySelector(".dangerbtn");
+  if (m && out && !$("fx-bug-btn")) { const b = document.createElement("button"); b.className = "btn"; b.id = "fx-bug-btn"; b.innerHTML = '<span class="ico">🐛</span><div>バグ報告<span class="sub">おかしいところを先生に送る</span></div>'; b.onclick = () => fxBugOpen(); out.insertAdjacentElement("beforebegin", b); }
+  msgDot();
+}
+function msgFetch(force) {
+  if (!tok()) return Promise.resolve();
+  if (!force && MSG.list && Date.now() - MSG.at < 60000) { msgShowUi(); return Promise.resolve(); }
+  return api({ action: "messageList", token: tok() }, { timeout: 10000 }).then(r => {
+    if (r && r.result === "success") {
+      MSG.on = true; MSG.at = Date.now();
+      MSG.list = (r.messages || []).sort((a, b) => (b.important ? 1 : 0) - (a.important ? 1 : 0) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    }
+  }).catch(() => {}).then(msgShowUi);
+}
+function msgRead(ids) {
+  ids = ids.filter(id => { const g = (MSG.list || []).find(x => x.id === id); if (g && !g.read) { g.read = true; return true; } return false; });
+  msgDot();
+  if (ids.length) api({ action: "messageRead", token: tok(), ids: ids }, { timeout: 10000 }).catch(() => {});
+}
+function msgRender() {
+  if (!$("fx-msg-modal")) return;
+  let h = '<h2 style="margin:0 0 10px">✉️ メッセージ</h2>';
+  if (!MSG.list) h += '<p class="hint">読み込めませんでした。電波の良い場所でもう一度お試しください。</p>';
+  else if (!MSG.list.length) h += '<p class="hint">届いているメッセージはありません。</p>';
+  else {
+    if (MSG.list.filter(x => !x.read).length > 1) h += '<button class="btn small" onclick="fxMsgAllRead()">すべて既読にする</button>';
+    h += MSG.list.map(g => {
+      const open = MSG.open === g.id, dt = new Date(g.createdAt).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" });
+      return `<div class="fx-msg ${g.read ? "" : "unread"}" onclick="fxMsgToggle('${esc(g.id)}')"><div style="display:flex;gap:6px;align-items:center">${g.read ? "" : '<span class="fx-tag">NEW</span>'}${g.important ? '<span class="fx-tag" style="background:#b36b00">📌重要</span>' : ""}<b style="flex:1;min-width:0">${esc(g.title)}</b><span class="hint" style="margin:0">${dt}</span></div>`
+        + (open ? `<div class="fx-body">${linkify(g.body)}</div>` : `<div class="fx-prev">${esc(String(g.body || "").replace(/\s+/g, " ").slice(0, 40))}</div>`) + "</div>";
+    }).join("");
+  }
+  fxModal("fx-msg-modal", h);
+}
+window.fxMsgOpen = function () { fxModal("fx-msg-modal", ""); msgRender(); msgFetch(true).then(msgRender); };
+window.fxMsgToggle = function (id) { MSG.open = MSG.open === id ? null : id; if (MSG.open) msgRead([id]); msgRender(); };
+window.fxMsgAllRead = function () { msgRead((MSG.list || []).filter(x => !x.read).map(x => x.id)); msgRender(); };
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Sync.auth) msgFetch(false); });
+
+const BUG_CATS = ["表示がおかしい", "動かない・止まる", "問題や答えが間違っている", "ポイント・ガチャ・ミッション", "その他"];
+let bugBusy = false, bugScreen = "home";
+window.fxBugOpen = function () {
+  fxModal("fx-bug-modal", `<h2 style="margin:0 0 6px">🐛 バグ報告</h2><div class="hint" style="margin:0">おかしいところを教えてね。バージョンや端末の情報は自動で一緒に送られます。</div>
+    <select id="fx-bug-cat" class="fx-field">${BUG_CATS.map(c => `<option>${c}</option>`).join("")}</select>
+    <textarea id="fx-bug-body" class="fx-field" rows="5" maxlength="500" placeholder="どの画面で、何をしたら、どうなった？（5文字以上）"></textarea>
+    <div id="fx-bug-note" class="hint" style="min-height:18px;margin:0 0 6px"></div>
+    <button class="btn gold" id="fx-bug-send" style="justify-content:center" onclick="fxBugSend()">送信する</button>`);
+};
+window.fxBugSend = async function () {
+  if (bugBusy) return;
+  const note = $("fx-bug-note"), btn = $("fx-bug-send"), body = $("fx-bug-body").value.trim();
+  if (body.length < 5) { note.textContent = "もう少しくわしく書いてね（5文字以上）"; return; }
+  bugBusy = true; btn.disabled = true; note.textContent = "送信中…";
+  let msg = "通信できませんでした。電波の良い場所でもう一度お試しください";
+  try {
+    const r = await api({ action: "bugReport", token: tok(), category: $("fx-bug-cat").value, body: body, appVersion: APP_VERSION, screen: bugScreen, pwa: isPwa(), ua: navigator.userAgent.slice(0, 200) }, { timeout: 10000 });
+    if (r && r.result === "success") { fxModal("fx-bug-modal", '<h2 style="margin:0 0 10px">🐛 バグ報告</h2><p style="text-align:center;font-weight:700">送信しました。ありがとう！</p>'); bugBusy = false; return; }
+    msg = r && r.message === "too_many" ? "今日は送れる回数の上限です。また明日おねがいします" : "送信できませんでした。しばらくしてからもう一度お試しください";
+  } catch (e) {}
+  note.textContent = msg; btn.disabled = false; bugBusy = false;      // 入力した内容は残す
+};
+const _go3 = App.go;
+App.go = function (screen) {
+  if (screen !== "menu") bugScreen = screen;
+  const r = _go3.apply(this, arguments);
+  if (screen === "home" || screen === "menu") { msgShowUi(); msgFetch(false); }
+  return r;
+};
 
 document.title = "英単語クエスト";
 if ("serviceWorker" in navigator) {
