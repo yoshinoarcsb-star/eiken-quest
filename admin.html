@@ -61,7 +61,7 @@ tr.k{cursor:pointer}
     <div><button class="btn sub" id="relogin">🔑 再ログイン</button> <button class="btn sub" id="refresh">🔄 更新</button></div></div>
   <div id="tabs">
     <button data-t="ov" class="on">学習状況</button><button data-t="st">生徒管理</button><button data-t="se">成績確認</button>
-    <button data-t="wk">苦手単語分析</button><button data-t="ag">期間集計</button>
+    <button data-t="wk">苦手単語分析</button><button data-t="ag">期間集計</button><button data-t="ms">メッセージ</button><button data-t="bg">バグ報告</button>
   </div>
   <div id="v"></div>
 </div>
@@ -74,7 +74,7 @@ const API_KEY='sb_publishable_hucyOX0G3gbfvvGDm6tOVA_g4YzPYEc';
 
 const W=new Map((window.WORDS_DATA||[]).map(w=>[w.id,w]));
 const MODE={basic:'基本',category:'分類別',pos:'品詞別',jaen:'日→英',spell:'スペル',weak:'苦手'};
-const READ=['overview','students','studentDetail','weakRanking','sessions','orphanRecords'];
+const READ=['overview','students','studentDetail','weakRanking','sessions','orphanRecords','adminMessages','adminBugReports'];
 
 // ★ 校舎ごとの生徒番号コード。実際の校舎名に書き換えて使ってください。
 // 並び順がそのままコード（1,2,3…）になります。校舎を増やすときは必ず「末尾に追記」してください
@@ -133,7 +133,7 @@ async function go(t){
   tab=t;editing=null;
   [...$('tabs').children].forEach(b=>b.classList.toggle('on',b.dataset.t===t));
   $('v').innerHTML='<div class="note">読み込み中…</div>';
-  try{await({ov,st:stu,se,wk,ag}[t])()}catch(e){$('v').innerHTML=`<div class="panel bad">エラー：${esc(e.message)}</div>`}
+  try{await({ov,st:stu,se,wk,ag,ms:msgTab,bg:bugTab}[t])()}catch(e){$('v').innerHTML=`<div class="panel bad">エラー：${esc(e.message)}</div>`}
 }
 async function sessions(){
   if(!SESS)SESS=(await api('sessions',{limit:1000})).sessions;
@@ -369,6 +369,49 @@ async function se(){
       ||'<tr><td colspan="10" style="color:#999">記録がありません</td></tr>';
   };draw();
 }
+
+
+// ---------- メッセージ（講師→生徒） ----------
+async function msgTab(){
+  const d=await api('adminMessages'),nm=new Map(S.map(s=>[String(s.number),s.name]));
+  $('v').innerHTML=`<div class="panel"><b>新しいメッセージ</b>
+    <div style="margin:8px 0"><input id="mt" maxlength="80" placeholder="タイトル（80字まで）" style="width:100%"></div>
+    <textarea id="mb" maxlength="2000" placeholder="本文（2000字まで・https:// のURLはリンクになります）"></textarea>
+    <div style="margin:8px 0"><label class="f">宛先の生徒番号（空欄＝全員。複数は改行・カンマ区切り）<textarea id="mn" style="min-height:44px"></textarea></label></div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <label><input type="checkbox" id="mi"> 📌重要（一覧の上に表示）</label>
+      <label class="f">表示期限（任意）<input type="date" id="me"></label></div>
+    <button class="btn" onclick="msgSend()">送信する</button> <span id="mm" class="note"></span></div>
+  <div class="panel"><b>送信済み</b>（既読数／全生徒${d.studentCount}人）<div class="tw"><table><thead><tr><th>日時</th><th>タイトル</th><th>宛先</th><th>既読</th><th>状態</th><th></th></tr></thead><tbody>`+
+  (d.messages.map(m=>{const t=m.target_numbers?m.target_numbers.map(n=>esc(nm.get(String(n))||n)).join('、'):'全員';
+    const st=m.revoked?'取消済み':(m.expires_at&&new Date(m.expires_at)<Date.now()?'期限切れ':'配信中');
+    return `<tr><td>${fmt(m.created_at)}</td><td style="white-space:normal;min-width:160px">${m.important?'📌 ':''}${esc(m.title)}</td><td style="white-space:normal;max-width:160px">${t}</td><td class="num">${m.read_count}${m.target_numbers?'/'+m.target_numbers.length:''}</td><td>${st}</td><td>${m.revoked?'':`<button class="btn sm danger" onclick="msgRevoke('${m.id}')">取り消す</button>`}</td></tr>`}).join('')||'<tr><td colspan="6" style="color:#999">まだありません</td></tr>')+'</tbody></table></div></div>';
+}
+async function msgSend(){
+  const title=$('mt').value.trim(),body=$('mb').value.trim();
+  if(!title||!body){$('mm').textContent='タイトルと本文を入力してください';return}
+  const nums=$('mn').value.split(/[\s,、]+/).filter(Boolean),bad=nums.filter(n=>!S.some(s=>String(s.number)===n));
+  if(bad.length&&!confirm('登録にない生徒番号があります：'+bad.join('、')+'\nこのまま送信しますか？'))return;
+  if(!confirm((nums.length?nums.length+'人':'全生徒')+'に送信します。よろしいですか？'))return;
+  $('mm').textContent='送信中…';
+  try{await api('adminMessageCreate',{title,body,important:$('mi').checked,targetNumbers:nums,expiresAt:$('me').value?$('me').value+'T23:59:59+09:00':null});go('ms')}
+  catch(e){$('mm').textContent='失敗：'+e.message}
+}
+async function msgRevoke(id){
+  if(!confirm('このメッセージを取り消しますか？（生徒の画面から消えます）'))return;
+  try{await api('adminMessageRevoke',{id});go('ms')}catch(e){alert('失敗：'+e.message)}
+}
+
+// ---------- バグ報告 ----------
+const BUG_ST={new:'新規',doing:'対応中',done:'完了'};
+async function bugTab(){
+  const d=await api('adminBugReports'),nm=new Map(S.map(s=>[String(s.number),s.name]));
+  const n=d.reports.filter(r=>r.status==='new').length;
+  $('v').innerHTML=`<div class="panel"><b>バグ報告</b>（新規 ${n}件 / 全${d.reports.length}件）<div class="tw"><table><thead><tr><th>日時</th><th>番号</th><th>名前</th><th>種類</th><th>内容</th><th>ver</th><th>画面</th><th>状態</th></tr></thead><tbody>`+
+  (d.reports.map(r=>`<tr><td>${fmt(r.created_at)}</td><td>${esc(r.student_number)}</td><td>${esc(nm.get(String(r.student_number))||'')}</td><td>${esc(r.category)}</td><td style="white-space:normal;min-width:220px" title="${esc(r.ua)}">${esc(r.body)}</td><td>${esc(r.app_version)}${r.pwa?' (PWA)':''}</td><td>${esc(r.screen)}</td>
+    <td><select onchange="bugSet(${r.id},this.value)">${Object.entries(BUG_ST).map(([k,v])=>`<option value="${k}"${r.status===k?' selected':''}>${v}</option>`).join('')}</select></td></tr>`).join('')||'<tr><td colspan="8" style="color:#999">報告はありません</td></tr>')+'</tbody></table></div></div>';
+}
+async function bugSet(id,status){try{await api('adminBugUpdate',{id,status})}catch(e){alert('失敗：'+e.message)}}
 
 // ---------- 苦手単語分析 ----------
 let wmode='rank';
