@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0a0c17">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="英単語クエスト">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>英単語クエスト</title>
@@ -1812,7 +1818,9 @@ const App = {
   },
 };
 
-App.init();
 </script>
+<!-- 追加機能（下タブ・新ホーム・ログボ・デイリーミッション・PWA）。読み込みに失敗しても、既存の動作はそのまま使える -->
+<script src="features.js"></script>
+<script>App.init();</script>
 </body>
 </html>
