@@ -625,7 +625,7 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js?v=" + APP_VERSION).then(reg => {     // バージョンが変わると新しいSWとして入れ替わる
     const ask = w => {
       const bar = document.createElement("div");
-      bar.style.cssText = "position:fixed;left:10px;right:10px;bottom:10px;z-index:99;background:var(--gold);color:#241705;padding:10px;border-radius:12px;text-align:center;font-weight:900";
+      bar.style.cssText = "position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom, 0px));z-index:99;background:var(--gold);color:#241705;padding:10px;border-radius:12px;text-align:center;font-weight:900";
       bar.innerHTML = "新しいバージョンがあります　<button style='padding:6px 12px;border-radius:8px;border:0;font-family:inherit;font-weight:700'>更新する</button>";
       bar.querySelector("button").onclick = () => w.postMessage("SKIP_WAITING");   // 押した時だけ切り替え（プレイ中に勝手に再読込しない）
       document.body.appendChild(bar);
